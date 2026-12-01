@@ -1,3 +1,5 @@
+pub mod vault;
+
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
