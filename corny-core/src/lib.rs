@@ -1,3 +1,7 @@
+use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
+pub mod sites;
+
 pub mod vault;
 
 use hmac::{Hmac, Mac};
@@ -10,7 +14,7 @@ const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const DIGITS: &[u8] = b"0123456789";
 const SYMBOLS: &[u8] = b"!@#$%^&*-_+=?";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     pub length: usize,
     pub lower: bool,
@@ -89,6 +93,8 @@ pub fn derive(secret: &[u8; 32], domain: &str, memo: &str, version: u32, profile
 
     // 1. Message avec séparation non ambiguë des champs
     let mut msg = Vec::new();
+    let memo: String = memo.nfc().collect(); // Normalisation Unicode : "é" saisi de deux façons donne le même résultat
+
     push_field(&mut msg, b"corny/v1");
     push_field(&mut msg, domain.as_bytes());
     push_field(&mut msg, memo.as_bytes());
@@ -184,5 +190,14 @@ mod tests {
         let p = Profile { symbols: false, ..Profile::default() };
         let pw = derive(&SECRET, "example.com", "memo", 1, &p).unwrap();
         assert!(!pw.bytes().any(|c| SYMBOLS.contains(&c)));
+    }
+
+    // Test pour vérifier que la normalisation Unicode fonctionne correctement.
+    #[test]
+    fn unicode_normalization() {
+        let p = Profile::default();
+        let a = derive(&SECRET, "example.com", "caf\u{e9}", 1, &p).unwrap();      // é composé
+        let b = derive(&SECRET, "example.com", "cafe\u{301}", 1, &p).unwrap();    // e + accent
+        assert_eq!(a, b);
     }
 }

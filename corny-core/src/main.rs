@@ -1,5 +1,6 @@
-use clap::{Parser, Subcommand};
-use corny_core::vault::{self, VaultError};
+use clap::{Args, Parser, Subcommand};
+use corny_core::sites::{self, normalize_domain, Site, SitesError};
+use corny_core::vault::{self, Secret, VaultError};
 use corny_core::Profile;
 use std::{
     fs,
@@ -20,28 +21,61 @@ struct Cli {
     command: Command,
 }
 
+/// Options de génération, communes à `add` et `get`.
+#[derive(Args)]
+struct Opts {
+    /// Compteur de version (à incrémenter pour changer de mot de passe)
+    #[arg(long)]
+    version: Option<u32>,
+    /// Longueur du mot de passe
+    #[arg(long)]
+    length: Option<usize>,
+    #[arg(long)]
+    no_lower: bool,
+    #[arg(long)]
+    no_upper: bool,
+    #[arg(long)]
+    no_digits: bool,
+    #[arg(long)]
+    no_symbols: bool,
+}
+
+impl Opts {
+    fn apply(&self, version: &mut u32, p: &mut Profile) {
+        if let Some(v) = self.version { *version = v; }
+        if let Some(l) = self.length { p.length = l; }
+        if self.no_lower { p.lower = false; }
+        if self.no_upper { p.upper = false; }
+        if self.no_digits { p.digits = false; }
+        if self.no_symbols { p.symbols = false; }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Crée un nouveau coffre protégé par une passphrase
     Init,
+
+    /// Enregistre un site (sans mémo ni mot de passe)
+    Add {
+        domain: String,
+        #[arg(long)]
+        username: Option<String>,
+        #[command(flatten)]
+        opts: Opts,
+    },
+
+    /// Liste les sites enregistrés
+    List,
+
+    /// Supprime un site enregistré
+    Remove { domain: String },
+    
     /// Génère le mot de passe d'un site
     Get {
-        /// Domaine du site, par exemple example.com
         domain: String,
-        /// Compteur de version (à incrémenter pour changer de mot de passe)
-        #[arg(long, default_value_t = 1)]
-        version: u32,
-        /// Longueur du mot de passe
-        #[arg(long, default_value_t = 20)]
-        length: usize,
-        #[arg(long)]
-        no_lower: bool,
-        #[arg(long)]
-        no_upper: bool,
-        #[arg(long)]
-        no_digits: bool,
-        #[arg(long)]
-        no_symbols: bool,
+        #[command(flatten)]
+        opts: Opts,
     },
 }
 
@@ -55,9 +89,25 @@ fn vault_msg(e: VaultError) -> String {
     }
 }
 
+fn sites_msg(e: SitesError) -> String {
+    match e {
+        SitesError::BadFormat => "Fichier des sites invalide.".into(),
+        SitesError::WrongSecretOrCorrupt => {
+            "Fichier des sites illisible avec ce coffre (autre coffre ou fichier corrompu).".into()
+        }
+        SitesError::AlreadyExists => "Ce site est déjà enregistré (fais d'abord : corny remove).".into(),
+        SitesError::Json => "Contenu des sites invalide.".into(),
+        SitesError::Io(e) => format!("Erreur d'accès au fichier : {e}"),
+    }
+}
+
 fn default_vault_path() -> Result<PathBuf, String> {
     let base = dirs::data_dir().ok_or("Impossible de trouver le dossier de données.")?;
     Ok(base.join("corny").join("vault.bin"))
+}
+
+fn sites_path(vault: &Path) -> PathBuf {
+    vault.with_extension("sites")
 }
 
 /// Saisie masquée (rien ne s'affiche).
@@ -78,6 +128,14 @@ fn ask_visible(prompt: &str) -> Result<Zeroizing<String>, String> {
     Ok(Zeroizing::new(line.trim_end_matches(['\n', '\r']).to_string()))
 }
 
+fn unlock(path: &Path) -> Result<Secret, String> {
+    if !path.exists() {
+        return Err("Aucun coffre trouvé. Lance d'abord : corny init".into());
+    }
+    let pass = ask_hidden("Passphrase : ")?;
+    vault::unlock_file(path, &pass).map_err(vault_msg)
+}
+
 fn init(path: &Path) -> Result<(), String> {
     if path.exists() {
         return Err(format!("Un coffre existe déjà : {}", path.display()));
@@ -94,22 +152,83 @@ fn init(path: &Path) -> Result<(), String> {
             .create(dir)
             .map_err(|e| format!("Création du dossier impossible : {e}"))?;
     }
-    vault::create_file(path, &p1).map_err(vault_msg)?; // le secret retourné est effacé au drop
+    vault::create_file(path, &p1).map_err(vault_msg)?;
     eprintln!("Coffre créé : {}", path.display());
     eprintln!("Attention : sans ce fichier et sa passphrase, tes mots de passe sont irrécupérables.");
     Ok(())
 }
 
-fn get(path: &Path, domain: &str, version: u32, profile: Profile) -> Result<(), String> {
-    if !path.exists() {
-        return Err("Aucun coffre trouvé. Lance d'abord : corny init".into());
-    }
-    let domain = domain.trim().to_lowercase();
+fn add(path: &Path, domain: &str, username: Option<String>, opts: &Opts) -> Result<(), String> {
+    let domain = normalize_domain(domain);
     if domain.is_empty() {
         return Err("Domaine vide.".into());
     }
-    let pass = ask_hidden("Passphrase : ")?;
-    let secret = vault::unlock_file(path, &pass).map_err(vault_msg)?;
+    let secret = unlock(path)?;
+    let spath = sites_path(path);
+    let mut db = sites::load(&spath, &secret).map_err(sites_msg)?;
+    let mut version = 1;
+    let mut profile = Profile::default();
+    opts.apply(&mut version, &mut profile);
+    db.add(&domain, Site { username, version, profile }).map_err(sites_msg)?;
+    sites::save(&spath, &secret, &db).map_err(sites_msg)?;
+    eprintln!("Site enregistré : {domain}");
+    Ok(())
+}
+
+fn list(path: &Path) -> Result<(), String> {
+    let secret = unlock(path)?;
+    let db = sites::load(&sites_path(path), &secret).map_err(sites_msg)?;
+    let mut n = 0;
+    for (domain, s) in db.iter() {
+        println!(
+            "{domain}\t{}\tv{}\tlongueur {}",
+            s.username.as_deref().unwrap_or("-"),
+            s.version,
+            s.profile.length
+        );
+        n += 1;
+    }
+    if n == 0 {
+        eprintln!("Aucun site enregistré.");
+    }
+    Ok(())
+}
+
+fn remove(path: &Path, domain: &str) -> Result<(), String> {
+    let domain = normalize_domain(domain);
+    let secret = unlock(path)?;
+    let spath = sites_path(path);
+    let mut db = sites::load(&spath, &secret).map_err(sites_msg)?;
+    if !db.remove(&domain) {
+        return Err(format!("Site inconnu : {domain}"));
+    }
+    sites::save(&spath, &secret, &db).map_err(sites_msg)?;
+    eprintln!("Site supprimé : {domain}");
+    Ok(())
+}
+
+fn get(path: &Path, domain: &str, opts: &Opts) -> Result<(), String> {
+    let domain = normalize_domain(domain);
+    if domain.is_empty() {
+        return Err("Domaine vide.".into());
+    }
+    let secret = unlock(path)?;
+    let db = sites::load(&sites_path(path), &secret).map_err(sites_msg)?;
+
+    let (mut version, mut profile) = match db.get(&domain) {
+        Some(s) => {
+            if let Some(u) = &s.username {
+                eprintln!("Site enregistré, identifiant : {u}");
+            }
+            (s.version, s.profile.clone())
+        }
+        None => {
+            eprintln!("Site non enregistré : paramètres par défaut.");
+            (1, Profile::default())
+        }
+    };
+    opts.apply(&mut version, &mut profile);
+
     let memo = ask_visible("Mémo : ")?;
     let pw = Zeroizing::new(
         corny_core::derive(&secret, &domain, &memo, version, &profile)
@@ -127,16 +246,10 @@ fn run() -> Result<(), String> {
     };
     match cli.command {
         Command::Init => init(&path),
-        Command::Get { domain, version, length, no_lower, no_upper, no_digits, no_symbols } => {
-            let profile = Profile {
-                length,
-                lower: !no_lower,
-                upper: !no_upper,
-                digits: !no_digits,
-                symbols: !no_symbols,
-            };
-            get(&path, &domain, version, profile)
-        }
+        Command::Add { domain, username, opts } => add(&path, &domain, username, &opts),
+        Command::List => list(&path),
+        Command::Remove { domain } => remove(&path, &domain),
+        Command::Get { domain, opts } => get(&path, &domain, &opts),
     }
 }
 
