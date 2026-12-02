@@ -1,6 +1,7 @@
 use clap::{Args, Parser, Subcommand};
 use corny_core::sites::{self, normalize_domain, Site, SitesError};
 use corny_core::vault::{self, Secret, VaultError};
+use corny_core::recovery;
 use corny_core::Profile;
 use std::{
     fs,
@@ -70,13 +71,22 @@ enum Command {
 
     /// Supprime un site enregistré
     Remove { domain: String },
-    
+
     /// Génère le mot de passe d'un site
     Get {
         domain: String,
         #[command(flatten)]
         opts: Opts,
     },
+    
+    /// Affiche la phrase de récupération (24 mots)
+    Backup,
+    
+    /// Vérifie qu'une phrase de récupération correspond bien à ce coffre
+    VerifyBackup,
+    
+    /// Recrée un coffre à partir d'une phrase de récupération
+    Restore,
 }
 
 fn vault_msg(e: VaultError) -> String {
@@ -238,6 +248,59 @@ fn get(path: &Path, domain: &str, opts: &Opts) -> Result<(), String> {
     Ok(())
 }
 
+fn ensure_parent(path: &Path) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| format!("Création du dossier impossible : {e}"))?;
+    }
+    Ok(())
+}
+
+fn backup(path: &Path) -> Result<(), String> {
+    let secret = unlock(path)?;
+    let phrase = recovery::secret_to_phrase(&secret);
+    eprintln!("\nPhrase de récupération : note ces 24 mots sur papier, dans l'ordre.\n");
+    eprintln!("{}", phrase.as_str());
+    eprintln!("\nQuiconque possède ces mots possède ton secret. Ne les photographie pas,");
+    eprintln!("ne les enregistre pas sur l'ordinateur. Tape `clear` pour vider le terminal.");
+    eprintln!("Cette phrase ne contient pas tes mémos : ils restent dans ta tête.");
+    Ok(())
+}
+
+fn verify_backup(path: &Path) -> Result<(), String> {
+    let secret = unlock(path)?;
+    let phrase = ask_hidden("Phrase de récupération : ")?;
+    let typed = recovery::phrase_to_secret(&phrase)
+        .map_err(|_| "Phrase invalide (mot inconnu, faute ou mauvaise longueur).".to_string())?;
+    if typed[..] == secret[..] {
+        eprintln!("OK : la phrase correspond à ce coffre.");
+        Ok(())
+    } else {
+        Err("La phrase est valide mais ne correspond PAS à ce coffre.".into())
+    }
+}
+
+fn restore(path: &Path) -> Result<(), String> {
+    if path.exists() {
+        return Err(format!("Un coffre existe déjà : {}", path.display()));
+    }
+    let phrase = ask_hidden("Phrase de récupération : ")?;
+    let secret = recovery::phrase_to_secret(&phrase)
+        .map_err(|_| "Phrase invalide (mot inconnu, faute ou mauvaise longueur).".to_string())?;
+    let p1 = ask_hidden("Nouvelle passphrase : ")?;
+    let p2 = ask_hidden("Confirmation : ")?;
+    if *p1 != *p2 {
+        return Err("Les deux passphrases sont différentes.".into());
+    }
+    ensure_parent(path)?;
+    vault::create_file_with_secret(path, &p1, &secret).map_err(vault_msg)?;
+    eprintln!("Coffre restauré : {}", path.display());
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let cli = Cli::parse();
     let path = match cli.vault {
@@ -250,6 +313,9 @@ fn run() -> Result<(), String> {
         Command::List => list(&path),
         Command::Remove { domain } => remove(&path, &domain),
         Command::Get { domain, opts } => get(&path, &domain, &opts),
+        Command::Backup => backup(&path),
+        Command::VerifyBackup => verify_backup(&path),
+        Command::Restore => restore(&path),
     }
 }
 

@@ -117,13 +117,19 @@ pub fn open(passphrase: &str, blob: &[u8]) -> Result<Secret, VaultError> {
     Ok(secret)
 }
 
-/// Crée un nouveau coffre sur disque (échoue si le fichier existe déjà).
-pub fn create_file(path: &Path, passphrase: &str) -> Result<Secret, VaultError> {
-    let secret = generate_secret();
-    let blob = seal(passphrase, &secret, KdfParams::default())?;
+/// Écrit un coffre contenant un secret donné (échoue si le fichier existe déjà).
+pub fn create_file_with_secret(path: &Path, passphrase: &str, secret: &Secret,) -> Result<(), VaultError> {
+    let blob = seal(passphrase, secret, KdfParams::default())?;
     let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
     f.write_all(&blob)?;
     f.sync_all()?;
+    Ok(())
+}
+
+/// Crée un nouveau coffre avec un secret aléatoire.
+pub fn create_file(path: &Path, passphrase: &str) -> Result<Secret, VaultError> {
+    let secret = generate_secret();
+    create_file_with_secret(path, passphrase, &secret)?;
     Ok(secret)
 }
 

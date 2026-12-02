@@ -4,6 +4,8 @@ pub mod sites;
 
 pub mod vault;
 
+pub mod recovery;
+
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
