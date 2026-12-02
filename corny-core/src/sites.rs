@@ -44,7 +44,7 @@ pub struct Site {
     pub profile: Profile,
 }
 
-#[derive(Serialize, Deserialize, Default, Debug)]
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
 pub struct SiteDb {
     sites: BTreeMap<String, Site>,
 }

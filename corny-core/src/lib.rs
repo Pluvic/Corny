@@ -3,8 +3,11 @@ use unicode_normalization::UnicodeNormalization;
 pub mod sites;
 
 pub mod vault;
-
 pub mod recovery;
+pub mod messages;
+pub mod proto;
+pub mod client;
+pub mod daemon;
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
