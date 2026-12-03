@@ -1,0 +1,64 @@
+use corny_core::proto::*;
+use corny_core::{client, daemon, derive, nm, vault, Profile};
+use std::{fs, path::Path, thread, time::Duration};
+use zeroize::Zeroizing;
+
+const PASS: &str = "passphrase de test";
+
+fn ask(sock: &Path, json: &str) -> serde_json::Value {
+    serde_json::from_slice(&nm::handle(sock, json.as_bytes())).unwrap()
+}
+
+#[test]
+fn bridge_flow() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault_path = dir.path().join("v.bin");
+    let sock = dir.path().join("c.sock");
+
+    let secret = vault::generate_secret();
+    let fast = vault::KdfParams { m_cost: 64, t_cost: 1, p_cost: 1 };
+    fs::write(&vault_path, vault::seal(PASS, &secret, fast).unwrap()).unwrap();
+
+    let cfg = daemon::Config { vault: vault_path, socket: sock.clone(), idle: Duration::from_secs(60) };
+    thread::spawn(move || { daemon::run(cfg).unwrap(); });
+    for _ in 0..50 {
+        if client::call(&sock, &Request::Status).is_ok() { break; }
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    // Verrouillé : code "locked"
+    let r = ask(&sock, r#"{"cmd":"get","domain":"example.com","memo":"m"}"#);
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["code"], "locked");
+
+    client::call(&sock, &Request::Unlock { passphrase: Zeroizing::new(PASS.into()) }).unwrap();
+
+    let r = ask(&sock, r#"{"cmd":"status"}"#);
+    assert_eq!(r["ok"], true);
+    assert_eq!(r["unlocked"], true);
+
+    // Même résultat que le moteur appelé directement
+    let expected = derive(&secret, "example.com", "m", 1, &Profile::default()).unwrap();
+    let r = ask(&sock, r#"{"cmd":"get","domain":"example.com","memo":"m"}"#);
+    assert_eq!(r["ok"], true);
+    assert_eq!(r["password"], expected.as_str());
+    assert_eq!(r["registered"], false);
+
+    // La liste blanche refuse tout le reste, en particulier unlock
+    for bad in [
+        r#"{"cmd":"unlock","passphrase":"x"}"#,
+        r#"{"cmd":"list"}"#,
+        r#"{"cmd":"lock"}"#,
+        r#"pas du json"#,
+        r#"{"cmd":"get","domain":"","memo":"m"}"#,
+    ] {
+        assert_eq!(ask(&sock, bad)["code"], "bad_request", "accepté à tort : {bad}");
+    }
+}
+
+#[test]
+fn daemon_down() {
+    let r = ask(Path::new("/nonexistent/corny.sock"), r#"{"cmd":"status"}"#);
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["code"], "daemon");
+}

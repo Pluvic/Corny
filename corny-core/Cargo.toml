@@ -25,3 +25,7 @@ tempfile = "3"
 [[bin]]
 name = "corny"
 path = "src/main.rs"
+
+[[bin]]
+name = "corny-host"
+path = "src/bin/host.rs"

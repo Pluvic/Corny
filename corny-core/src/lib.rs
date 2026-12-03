@@ -8,6 +8,7 @@ pub mod messages;
 pub mod proto;
 pub mod client;
 pub mod daemon;
+pub mod nm;
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
