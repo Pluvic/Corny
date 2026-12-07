@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Corny",
+  "version": "0.1.0",
+  "description": "Make your password cornier",
+  "browser_specific_settings": { "gecko": { "id": "corny@corny.local" } },
+  "permissions": ["nativeMessaging"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
