@@ -42,6 +42,7 @@ pub fn write_message<W: Write>(w: &mut W, msg: &[u8]) -> io::Result<()> {
 enum ExtRequest {
     Status,
     Get { domain: String, memo: Zeroizing<String> },
+    Add { domain: String, username: Option<String> },
 }
 
 #[derive(Serialize, Default)]
@@ -89,6 +90,16 @@ fn process(socket: &Path, req: ExtRequest) -> ExtResponse {
             }
             Request::Get { domain, memo, overrides: Overrides::default() }
         }
+        ExtRequest::Add { domain, username } => {
+            let username = username.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+            if domain.is_empty()
+                || domain.len() > 253
+                || username.as_ref().is_some_and(|u| u.chars().count() > 256)
+            {
+                return ExtResponse::err("bad_request", "Domaine ou identifiant invalide.");
+            }
+            Request::Add { domain, username, overrides: Overrides::default() }
+        }
     };
     match client::call(socket, &proto_req) {
         Err(e) => ExtResponse::err("daemon", &e),
@@ -107,6 +118,7 @@ fn process(socket: &Path, req: ExtRequest) -> ExtResponse {
             registered: Some(registered),
             ..Default::default()
         },
+        Ok(Response::Ok) => ExtResponse { ok: true, ..Default::default() },
         Ok(_) => ExtResponse::err("error", "Réponse inattendue du démon."),
     }
 }

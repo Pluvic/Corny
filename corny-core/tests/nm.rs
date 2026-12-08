@@ -44,6 +44,16 @@ fn bridge_flow() {
     assert_eq!(r["password"], expected.as_str());
     assert_eq!(r["registered"], false);
 
+    // Enregistrement : le mot de passe ne change pas, le doublon est refusé
+    let r = ask(&sock, r#"{"cmd":"add","domain":"example.com","username":"alice"}"#);
+    assert_eq!(r["ok"], true);
+    let r = ask(&sock, r#"{"cmd":"get","domain":"example.com","memo":"m"}"#);
+    assert_eq!(r["password"], expected.as_str());
+    assert_eq!(r["registered"], true);
+    assert_eq!(r["username"], "alice");
+    assert_eq!(ask(&sock, r#"{"cmd":"add","domain":"example.com"}"#)["ok"], false);
+    assert_eq!(ask(&sock, r#"{"cmd":"add","domain":""}"#)["code"], "bad_request");
+
     // La liste blanche refuse tout le reste, en particulier unlock
     for bad in [
         r#"{"cmd":"unlock","passphrase":"x"}"#,
