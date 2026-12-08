@@ -42,7 +42,34 @@ pub fn write_message<W: Write>(w: &mut W, msg: &[u8]) -> io::Result<()> {
 enum ExtRequest {
     Status,
     Get { domain: String, memo: Zeroizing<String> },
-    Add { domain: String, username: Option<String> },
+    Add { domain: String, username: Option<String>, profile: Option<ExtProfile> },
+}
+
+#[derive(Deserialize)]
+struct ExtProfile {
+    length: usize,
+    lower: bool,
+    upper: bool,
+    digits: bool,
+    symbols: bool,
+}
+
+impl ExtProfile {
+    /// None si le profil est absurde (hors limites ou aucune classe).
+    fn to_overrides(&self) -> Option<Overrides> {
+        let any = self.lower || self.upper || self.digits || self.symbols;
+        if !(4..=128).contains(&self.length) || !any {
+            return None;
+        }
+        Some(Overrides {
+            length: Some(self.length),
+            no_lower: !self.lower,
+            no_upper: !self.upper,
+            no_digits: !self.digits,
+            no_symbols: !self.symbols,
+            ..Default::default()
+        })
+    }
 }
 
 #[derive(Serialize, Default)]
@@ -90,7 +117,7 @@ fn process(socket: &Path, req: ExtRequest) -> ExtResponse {
             }
             Request::Get { domain, memo, overrides: Overrides::default() }
         }
-        ExtRequest::Add { domain, username } => {
+        ExtRequest::Add { domain, username, profile } => {
             let username = username.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
             if domain.is_empty()
                 || domain.len() > 253
@@ -98,7 +125,14 @@ fn process(socket: &Path, req: ExtRequest) -> ExtResponse {
             {
                 return ExtResponse::err("bad_request", "Domaine ou identifiant invalide.");
             }
-            Request::Add { domain, username, overrides: Overrides::default() }
+            let overrides = match profile {
+                None => Overrides::default(),
+                Some(p) => match p.to_overrides() {
+                    Some(o) => o,
+                    None => return ExtResponse::err("bad_request", "Profil invalide."),
+                },
+            };
+            Request::Add { domain, username, overrides }
         }
     };
     match client::call(socket, &proto_req) {

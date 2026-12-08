@@ -10,6 +10,16 @@ async function callHost(payload) {
   }
 }
 
+// Le profil vient du content script (donc de la page) : on le revalide
+function validProfile(p) {
+  if (!p || typeof p !== "object") return null;
+  const { length, lower, upper, digits, symbols } = p;
+  if (!Number.isInteger(length) || length < 4 || length > 128) return null;
+  if ([lower, upper, digits, symbols].some((b) => typeof b !== "boolean")) return null;
+  if (!(lower || upper || digits || symbols)) return null;
+  return { length, lower, upper, digits, symbols };
+}
+
 browser.runtime.onMessage.addListener(async (msg, sender) => {
   // Seuls nos propres scripts peuvent nous appeler
   if (sender.id !== browser.runtime.id || !msg) return;
@@ -20,14 +30,26 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
 
   if (msg.type === "pop" && typeof msg.memo === "string") {
     const r = await callHost({ cmd: "get", domain, memo: msg.memo });
-    // On ne renvoie que le strict nécessaire (le domaine sert à l'affichage)
     return { ok: r.ok, code: r.code, password: r.password, registered: r.registered, domain };
   }
 
   if (msg.type === "save") {
     const username = typeof msg.username === "string" ? msg.username.trim().slice(0, 256) : "";
-    const r = await callHost({ cmd: "add", domain, username: username || null });
-    return { ok: r.ok, code: r.code, error: r.error };
+    const profile = msg.profile == null ? null : validProfile(msg.profile);
+    if (msg.profile != null && !profile) return { ok: false, code: "bad_request" };
+
+    const r = await callHost({ cmd: "add", domain, username: username || null, profile });
+    if (!r.ok) return { ok: false, code: r.code, error: r.error };
+
+    // Régénération avec le profil qui vient d'être enregistré
+    if (typeof msg.memo === "string" && msg.memo) {
+      const g = await callHost({ cmd: "get", domain, memo: msg.memo });
+      if (g.ok && typeof g.password === "string") {
+        return { ok: true, password: g.password };
+      }
+      return { ok: true, regenFailed: true };
+    }
+    return { ok: true };
   }
 
   return { ok: false, code: "bad_request" };

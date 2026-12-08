@@ -18,9 +18,11 @@
 
   // ---------- Carte « Enregistrer ce site » ----------
   let card = null;
+  let cardCleanup = null;
   let dismissed = false;
 
   function closeCard() {
+    if (cardCleanup) { cardCleanup(); cardCleanup = null; }
     if (card) { card.remove(); card = null; }
   }
 
@@ -34,7 +36,9 @@
     return fields.length ? fields[fields.length - 1].value.trim() : "";
   }
 
-  function showSaveCard(domain, username) {
+  const DEFAULT_PROFILE = { length: 20, lower: true, upper: true, digits: true, symbols: true };
+
+  function showSaveCard(domain, username, memo, pwdInput) {
     if (dismissed || !domain) return;
     closeCard();
 
@@ -43,52 +47,117 @@
     const root = host.attachShadow({ mode: "closed" });
     root.innerHTML = `
       <style>
-        .card { width: 280px; box-sizing: border-box; padding: 12px;
+        .card { width: 290px; box-sizing: border-box; padding: 12px;
                 font: 13px/1.4 sans-serif; color: #fff; background: #222;
                 border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
         .title { margin-bottom: 8px; }
-        input { all: initial; display: block; box-sizing: border-box; width: 100%;
+        input.text { all: initial; display: block; box-sizing: border-box; width: 100%;
                 margin: 4px 0 8px; padding: 6px 8px; font: 13px sans-serif;
                 color: #000; background: #fff; border-radius: 6px; }
-        .msg { min-height: 1em; margin-bottom: 8px; }
+        input.len { width: 70px; display: inline-block; margin: 4px 0 8px 6px; }
+        .rules { display: none; margin-bottom: 4px; }
+        .rules.open { display: block; }
+        .checks label { margin-right: 10px; white-space: nowrap; }
+        .toggle { all: initial; cursor: pointer; color: #9cf; font: 12px sans-serif;
+                  text-decoration: underline; }
+        .msg { min-height: 1em; margin: 8px 0; }
         .row { display: flex; justify-content: flex-end; gap: 8px; }
-        button { all: initial; cursor: pointer; padding: 6px 12px; border-radius: 6px;
+        button.b { all: initial; cursor: pointer; padding: 6px 12px; border-radius: 6px;
                  font: 13px sans-serif; color: #fff; background: #444; }
         button.save { background: #e0a800; color: #000; }
       </style>
       <div class="card">
         <div class="title">🌽 Enregistrer <b class="dom"></b> dans Corny ?</div>
         <label>Identifiant (facultatif)
-          <input class="user" type="text" autocomplete="off"></label>
+          <input class="text user" type="text" autocomplete="off"></label>
+        <button class="toggle">Règles du site ▾</button>
+        <div class="rules">
+          <label>Longueur
+            <input class="text len" type="number" min="4" max="128" value="20"></label>
+          <div class="checks">
+            <label><input type="checkbox" class="c-lower" checked> a-z</label>
+            <label><input type="checkbox" class="c-upper" checked> A-Z</label>
+            <label><input type="checkbox" class="c-digits" checked> 0-9</label>
+            <label><input type="checkbox" class="c-symbols" checked> !@#…</label>
+          </div>
+        </div>
         <div class="msg"></div>
         <div class="row">
-          <button class="later">Plus tard</button>
-          <button class="save">Enregistrer</button>
+          <button class="b later">Plus tard</button>
+          <button class="b save">Enregistrer</button>
         </div>
       </div>`;
 
     root.querySelector(".dom").textContent = domain; // textContent, jamais innerHTML
     const user = root.querySelector(".user");
     user.value = username;
+    const len = root.querySelector(".len");
+    const rules = root.querySelector(".rules");
     const msg = root.querySelector(".msg");
-    const save = root.querySelector(".save");
+    const box = {
+      lower: root.querySelector(".c-lower"),
+      upper: root.querySelector(".c-upper"),
+      digits: root.querySelector(".c-digits"),
+      symbols: root.querySelector(".c-symbols"),
+    };
     let busy = false;
+
+    // Le mémo n'existe que tant que la carte est ouverte
+    cardCleanup = () => { memo = ""; clearTimeout(expiry); };
+    const expiry = setTimeout(closeCard, 2 * 60 * 1000);
+
+    function readProfile() {
+      return {
+        length: Number.parseInt(len.value, 10),
+        lower: box.lower.checked,
+        upper: box.upper.checked,
+        digits: box.digits.checked,
+        symbols: box.symbols.checked,
+      };
+    }
+
+    function problem(p) {
+      if (!Number.isInteger(p.length) || p.length < 4 || p.length > 128) {
+        return "Longueur : entre 4 et 128.";
+      }
+      if (!(p.lower || p.upper || p.digits || p.symbols)) {
+        return "Choisis au moins un type de caractères.";
+      }
+      return null;
+    }
 
     function dismiss() { dismissed = true; closeCard(); }
 
     async function doSave() {
       if (busy) return;
+      const profile = readProfile();
+      const err = problem(profile);
+      if (err) { rules.classList.add("open"); msg.style.color = "#ffb4b4"; msg.textContent = err; return; }
+
+      const changed = JSON.stringify(profile) !== JSON.stringify(DEFAULT_PROFILE);
       busy = true;
       let r;
       try {
-        r = await browser.runtime.sendMessage({ type: "save", username: user.value });
+        r = await browser.runtime.sendMessage({
+          type: "save",
+          username: user.value,
+          profile: changed ? profile : null,
+          memo: changed ? memo : null, // le mémo ne repart que si un nouveau calcul est nécessaire
+        });
       } catch {
         r = { ok: false, code: "host" };
       }
+
       if (r && r.ok) {
-        msg.style.color = "#b6f0b6";
-        msg.textContent = "Site enregistré ✓";
-        setTimeout(closeCard, 1500);
+        if (typeof r.password === "string" && pwdInput.isConnected) {
+          setValue(pwdInput, r.password);
+        }
+        msg.style.color = r.regenFailed ? "#ffd27f" : "#b6f0b6";
+        msg.textContent = r.regenFailed
+          ? "Enregistré, mais le mot de passe n'a pas pu être recalculé : reclique sur 🌽."
+          : "Site enregistré ✓";
+        memo = "";
+        setTimeout(closeCard, r.regenFailed ? 4000 : 1500);
       } else {
         msg.style.color = "#ffb4b4";
         msg.textContent = MESSAGES[r && r.code] || (r && r.error) || "Erreur Corny.";
@@ -96,9 +165,12 @@
       }
     }
 
+    root.querySelector(".toggle").addEventListener("click", (e) => {
+      if (e.isTrusted) rules.classList.toggle("open");
+    });
     root.querySelector(".later").addEventListener("click", (e) => { if (e.isTrusted) dismiss(); });
-    save.addEventListener("click", (e) => { if (e.isTrusted) doSave(); });
-    user.addEventListener("keydown", (e) => {
+    root.querySelector(".save").addEventListener("click", (e) => { if (e.isTrusted) doSave(); });
+    host.addEventListener("keydown", (e) => {
       if (!e.isTrusted) return;
       if (e.key === "Enter") doSave();
       if (e.key === "Escape") dismiss();
@@ -162,7 +234,9 @@
         setValue(input, resp.password);
         popped = true;
         flash("🍿", "");
-        if (resp.registered === false) showSaveCard(resp.domain, findUsername(input));
+        if (resp.registered === false) {
+          showSaveCard(resp.domain, findUsername(input), memo, input);
+        }
       } else {
         flash("⚠️", MESSAGES[resp && resp.code] || "Erreur Corny.");
       }

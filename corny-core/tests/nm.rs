@@ -54,6 +54,29 @@ fn bridge_flow() {
     assert_eq!(ask(&sock, r#"{"cmd":"add","domain":"example.com"}"#)["ok"], false);
     assert_eq!(ask(&sock, r#"{"cmd":"add","domain":""}"#)["code"], "bad_request");
 
+    // Profil personnalisé : 12 caractères, sans symboles
+    let strict = Profile { length: 12, symbols: false, ..Profile::default() };
+    let r = ask(&sock, r#"{"cmd":"add","domain":"strict.com","username":null,
+        "profile":{"length":12,"lower":true,"upper":true,"digits":true,"symbols":false}}"#);
+    assert_eq!(r["ok"], true);
+    let r = ask(&sock, r#"{"cmd":"get","domain":"strict.com","memo":"m"}"#);
+    assert_eq!(r["password"], derive(&secret, "strict.com", "m", 1, &strict).unwrap().as_str());
+    assert_eq!(r["password"].as_str().unwrap().len(), 12);
+    assert_eq!(r["registered"], true);
+
+    // Profils absurdes : refusés, et rien n'est enregistré
+    for (i, p) in [
+        r#"{"length":3,"lower":true,"upper":true,"digits":true,"symbols":true}"#,
+        r#"{"length":129,"lower":true,"upper":true,"digits":true,"symbols":true}"#,
+        r#"{"length":20,"lower":false,"upper":false,"digits":false,"symbols":false}"#,
+    ].iter().enumerate() {
+        let domain = format!("bad{i}.com");
+        let msg = format!(r#"{{"cmd":"add","domain":"{domain}","profile":{p}}}"#);
+        assert_eq!(ask(&sock, &msg)["code"], "bad_request");
+        let g = ask(&sock, &format!(r#"{{"cmd":"get","domain":"{domain}","memo":"m"}}"#));
+        assert_eq!(g["registered"], false);
+    }
+
     // La liste blanche refuse tout le reste, en particulier unlock
     for bad in [
         r#"{"cmd":"unlock","passphrase":"x"}"#,
