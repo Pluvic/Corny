@@ -28,3 +28,8 @@ rustc-ice-*.txt
 
 */node_modules
 */dist
+
+## Tauri
+
+gui/src-tauri/target/
+gui/src-tauri/gen/

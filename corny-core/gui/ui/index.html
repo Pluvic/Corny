@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Corny</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>🌽 Corny</h1>
+    <span id="state" class="pill"></span>
+  </header>
+
+  <p id="banner" class="banner" hidden></p>
+
+  <main id="locked-view" hidden>
+    <form id="unlock-form">
+      <label for="pass">Passphrase</label>
+      <input id="pass" type="password" autocomplete="off" required autofocus>
+      <button type="submit" id="unlock-btn">Déverrouiller</button>
+    </form>
+    <p id="unlock-msg" class="msg"></p>
+  </main>
+
+  <main id="unlocked-view" hidden>
+    <div class="bar">
+      <span id="timer"></span>
+      <span class="spacer"></span>
+      <button id="refresh-btn" type="button">Actualiser</button>
+      <button id="lock-btn" type="button">Verrouiller</button>
+    </div>
+    <table>
+      <thead><tr><th>Site</th><th>Identifiant</th><th>Version</th><th>Longueur</th></tr></thead>
+      <tbody id="sites"></tbody>
+    </table>
+    <p id="empty" class="msg" hidden>Aucun site enregistré.</p>
+  </main>
+</body>
+</html>
