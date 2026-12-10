@@ -13,6 +13,7 @@
   </header>
 
   <p id="banner" class="banner" hidden></p>
+  <p id="note" class="note" hidden></p>
 
   <main id="locked-view" hidden>
     <form id="unlock-form">
@@ -27,14 +28,65 @@
     <div class="bar">
       <span id="timer"></span>
       <span class="spacer"></span>
+      <button id="add-btn" type="button" class="primary">Ajouter un site</button>
       <button id="refresh-btn" type="button">Actualiser</button>
       <button id="lock-btn" type="button">Verrouiller</button>
     </div>
     <table>
-      <thead><tr><th>Site</th><th>Identifiant</th><th>Version</th><th>Longueur</th></tr></thead>
+      <thead>
+        <tr><th>Site</th><th>Identifiant</th><th>Dossier</th><th>Version</th><th>Long.</th><th></th></tr>
+      </thead>
       <tbody id="sites"></tbody>
     </table>
     <p id="empty" class="msg" hidden>Aucun site enregistré.</p>
   </main>
+
+  <dialog id="editor">
+    <form id="editor-form">
+      <h2 id="dlg-title"></h2>
+
+      <label for="f-domain">Domaine</label>
+      <input id="f-domain" type="text" maxlength="253" autocomplete="off" spellcheck="false" required>
+      <p id="domain-hint" class="hint">Le domaine enregistrable : example.com, pas www.example.com.</p>
+
+      <label for="f-user">Identifiant (facultatif)</label>
+      <input id="f-user" type="text" maxlength="256" autocomplete="off" spellcheck="false">
+
+      <label for="f-folder">Dossier (vide = Dump)</label>
+      <input id="f-folder" type="text" maxlength="64" list="folder-list" autocomplete="off">
+      <datalist id="folder-list"></datalist>
+
+      <div class="grid2">
+        <div>
+          <label for="f-version">Version</label>
+          <input id="f-version" type="number" min="1" step="1" value="1">
+        </div>
+        <div>
+          <label for="f-length">Longueur</label>
+          <input id="f-length" type="number" min="4" max="128" step="1" value="20">
+        </div>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="c-lower" checked> a-z</label>
+        <label><input type="checkbox" id="c-upper" checked> A-Z</label>
+        <label><input type="checkbox" id="c-digits" checked> 0-9</label>
+        <label><input type="checkbox" id="c-symbols" checked> !@#…</label>
+      </div>
+
+      <div id="warn" class="warn" hidden>
+        <p><b>Le mot de passe de ce site va changer.</b> La version et le profil font partie
+        de sa dérivation : tu devras mettre à jour le mot de passe sur le site lui-même.</p>
+        <label><input type="checkbox" id="ack"> Je comprends</label>
+      </div>
+
+      <p id="editor-msg" class="msg"></p>
+      <div class="row">
+        <button type="button" id="delete-btn" class="danger" hidden>Supprimer</button>
+        <span class="spacer"></span>
+        <button type="button" id="cancel-btn">Annuler</button>
+        <button type="submit" id="save-btn">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

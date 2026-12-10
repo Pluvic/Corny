@@ -23,12 +23,17 @@ const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
 const MAX_FILE_LEN: u64 = 16 * 1024 * 1024; // le fichier est une entrée non fiable
 
+pub const DUMP: &str = "Dump";
+const MAX_FOLDER_LEN: usize = 64;
+
 #[derive(Debug)]
 pub enum SitesError {
     BadFormat,
     /// Mauvais secret OU fichier modifié : volontairement indiscernable.
     WrongSecretOrCorrupt,
     AlreadyExists,
+    NotFound,
+    Invalid(&'static str),
     Json,
     Io(std::io::Error),
 }
@@ -40,6 +45,8 @@ impl From<std::io::Error> for SitesError {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Site {
     pub username: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>, // None = Dump
     pub version: u32,
     pub profile: Profile,
 }
@@ -47,6 +54,8 @@ pub struct Site {
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
 pub struct SiteDb {
     sites: BTreeMap<String, Site>,
+    #[serde(default)]
+    folders: Vec<String>,
 }
 
 impl SiteDb {
@@ -57,9 +66,37 @@ impl SiteDb {
         self.sites.insert(domain.to_string(), site);
         Ok(())
     }
+    pub fn replace(&mut self, domain: &str, site: Site) -> Result<(), SitesError> {
+        match self.sites.get_mut(domain) {
+            Some(s) => { *s = site; Ok(()) }
+            None => Err(SitesError::NotFound),
+        }
+    }
     pub fn remove(&mut self, domain: &str) -> bool { self.sites.remove(domain).is_some() }
     pub fn get(&self, domain: &str) -> Option<&Site> { self.sites.get(domain) }
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Site)> { self.sites.iter() }
+    pub fn folders(&self) -> &[String] { &self.folders }
+
+    /// Valide un nom de dossier, l'ajoute à la liste s'il est nouveau et renvoie
+    /// son orthographe canonique. `None` (ou « Dump ») = pas de dossier.
+    pub fn resolve_folder(&mut self, folder: Option<&str>) -> Result<Option<String>, SitesError> {
+        let Some(raw) = folder else { return Ok(None) };
+        let name = raw.trim();
+        if name.is_empty() || name.to_lowercase() == DUMP.to_lowercase() {
+            return Ok(None);
+        }
+        if name.chars().count() > MAX_FOLDER_LEN || name.chars().any(|c| c.is_control()) {
+            return Err(SitesError::Invalid(
+                "Nom de dossier invalide (64 caractères maximum, sans caractères de contrôle).",
+            ));
+        }
+        let lower = name.to_lowercase();
+        if let Some(existing) = self.folders.iter().find(|f| f.to_lowercase() == lower) {
+            return Ok(Some(existing.clone()));
+        }
+        self.folders.push(name.to_string());
+        Ok(Some(name.to_string()))
+    }
 }
 
 /// Domaine tel que saisi : espaces retirés, minuscules, point final retiré.
@@ -138,7 +175,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn site() -> Site {
-        Site { username: Some("alice".into()), version: 2, profile: Profile::default() }
+        Site { username: Some("alice".into()), folder: None, version: 2, profile: Profile::default() }
     }
 
     #[test]
@@ -209,5 +246,36 @@ mod tests {
     #[test]
     fn domain_normalization() {
         assert_eq!(normalize_domain("  Example.COM. "), "example.com");
+    }
+    #[test]
+    fn legacy_file_without_folder_loads() {
+        let json = r#"{"sites":{"a.com":{"username":null,"version":1,
+            "profile":{"length":20,"lower":true,"upper":true,"digits":true,"symbols":true}}}}"#;
+        let db: SiteDb = serde_json::from_str(json).unwrap();
+        assert_eq!(db.get("a.com").unwrap().folder, None);
+        assert!(db.folders().is_empty());
+    }
+
+    #[test]
+    fn folder_rules() {
+        let mut db = SiteDb::default();
+        assert_eq!(db.resolve_folder(None).unwrap(), None);
+        assert_eq!(db.resolve_folder(Some("  dump ")).unwrap(), None);
+        assert_eq!(db.resolve_folder(Some("Perso")).unwrap(), Some("Perso".into()));
+        assert_eq!(db.resolve_folder(Some("perso")).unwrap(), Some("Perso".into()));
+        assert_eq!(db.folders(), ["Perso"]);
+        assert!(db.resolve_folder(Some("a\nb")).is_err());
+        assert!(db.resolve_folder(Some(&"x".repeat(65))).is_err());
+    }
+
+    #[test]
+    fn replace_requires_existing_site() {
+        let mut db = SiteDb::default();
+        assert!(matches!(db.replace("a.com", site()), Err(SitesError::NotFound)));
+        db.add("a.com", site()).unwrap();
+        let mut s = site();
+        s.version = 3;
+        db.replace("a.com", s).unwrap();
+        assert_eq!(db.get("a.com").unwrap().version, 3);
     }
 }

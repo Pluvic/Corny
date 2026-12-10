@@ -292,7 +292,7 @@ fn list_cmd(sock: &Path) -> Result<(), String> {
                     s.domain,
                     s.username.as_deref().unwrap_or("-"),
                     s.version,
-                    s.length
+                    s.profile.length
                 );
             }
             Ok(())

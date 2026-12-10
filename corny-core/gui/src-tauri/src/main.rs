@@ -1,7 +1,7 @@
 // Sans effet sous Linux ; évite la console sous Windows plus tard
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use corny_core::proto::{self, Request, Response, SiteInfo};
+use corny_core::proto::{self, Request, Response, SiteInfo, SiteSpec};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
@@ -52,7 +52,26 @@ async fn list_sites() -> Result<Vec<SiteInfo>, String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![status, unlock, lock, list_sites])
+        .invoke_handler(tauri::generate_handler![status, unlock, lock, list_sites, create_site, edit_site, remove_site])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Corny");
+}
+
+#[tauri::command]
+async fn create_site(domain: String, spec: SiteSpec) -> Result<(), String> {
+    call(Request::Create { domain, spec }).await.map(|_| ())
+}
+
+/// Renvoie true si le mot de passe du site a changé.
+#[tauri::command]
+async fn edit_site(domain: String, spec: SiteSpec) -> Result<bool, String> {
+    match call(Request::Edit { domain, spec }).await? {
+        Response::Saved { password_changed } => Ok(password_changed),
+        _ => Err("Réponse inattendue du démon.".into()),
+    }
+}
+
+#[tauri::command]
+async fn remove_site(domain: String) -> Result<(), String> {
+    call(Request::Remove { domain }).await.map(|_| ())
 }

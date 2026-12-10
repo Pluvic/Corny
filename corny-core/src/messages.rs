@@ -20,5 +20,7 @@ pub fn sites_msg(e: SitesError) -> String {
         SitesError::AlreadyExists => "Ce site est déjà enregistré (fais d'abord : corny remove).".into(),
         SitesError::Json => "Contenu des sites invalide.".into(),
         SitesError::Io(e) => format!("Erreur d'accès au fichier : {e}"),
+        SitesError::NotFound => "Site inconnu.".into(),
+        SitesError::Invalid(m) => m.to_string(),
     }
 }

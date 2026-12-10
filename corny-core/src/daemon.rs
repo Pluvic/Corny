@@ -1,5 +1,5 @@
 use crate::messages::{sites_msg, vault_msg};
-use crate::proto::{Overrides, Request, Response, SiteInfo, MAX_LINE};
+use crate::proto::{Overrides, Request, Response, SiteInfo, SiteSpec, MAX_LINE};
 use crate::sites::{self, normalize_domain, Site, SiteDb};
 use crate::vault::{self, Secret, VaultError};
 use crate::{derive, Profile};
@@ -169,12 +169,19 @@ fn dispatch(req: Request, sh: &Shared) -> Response {
                     .map(|(d, s)| SiteInfo {
                         domain: d.clone(),
                         username: s.username.clone(),
+                        folder: s.folder.clone(),
                         version: s.version,
-                        length: s.profile.length,
+                        profile: s.profile.clone(),
                     })
                     .collect(),
             )
         }),
+        Request::Create { domain, spec } => {
+            with_unlocked(sh, |u| create(u, &sh.cfg.vault, &domain, spec))
+        }
+        Request::Edit { domain, spec } => {
+            with_unlocked(sh, |u| edit(u, &sh.cfg.vault, &domain, spec))
+        }
         Request::Add { domain, username, overrides } => {
             with_unlocked(sh, |u| add(u, &sh.cfg.vault, &domain, username, &overrides))
         }
@@ -254,7 +261,7 @@ fn add(u: &mut Unlocked, vault: &Path, domain: &str, username: Option<String>, o
     }
     // On modifie une copie : si la sauvegarde échoue, la mémoire reste cohérente avec le disque
     let mut new_db = u.db.clone();
-    if let Err(e) = new_db.add(&domain, Site { username, version, profile }) {
+    if let Err(e) = new_db.add(&domain, Site { username, folder: None, version, profile }) {
         return Response::Error(sites_msg(e));
     }
     if let Err(e) = sites::save(&sites_path(vault), &u.secret, &new_db) {
@@ -275,4 +282,67 @@ fn remove(u: &mut Unlocked, vault: &Path, domain: &str) -> Response {
     }
     u.db = new_db;
     Response::Ok
+}
+
+fn validate_spec(spec: &SiteSpec) -> Result<(), String> {
+    if spec.version == 0 {
+        return Err("La version doit être au moins 1.".into());
+    }
+    if spec.username.as_ref().is_some_and(|u| u.chars().count() > 256) {
+        return Err("Identifiant trop long (256 caractères maximum).".into());
+    }
+    // Même validation de profil que `derive`, sans toucher au vrai secret
+    derive(&[0u8; 32], "x", "x", spec.version, &spec.profile)
+        .map(|_| ())
+        .map_err(|e| format!("Profil invalide : {e:?}"))
+}
+
+fn build_site(db: &mut SiteDb, spec: SiteSpec) -> Result<Site, String> {
+    validate_spec(&spec)?;
+    let folder = db.resolve_folder(spec.folder.as_deref()).map_err(sites_msg)?;
+    let username = spec.username.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+    Ok(Site { username, folder, version: spec.version, profile: spec.profile })
+}
+
+fn create(u: &mut Unlocked, vault: &Path, domain: &str, spec: SiteSpec) -> Response {
+    let domain = normalize_domain(domain);
+    if domain.is_empty() || domain.len() > 253 {
+        return Response::Error("Domaine invalide.".into());
+    }
+    let mut new_db = u.db.clone();
+    let site = match build_site(&mut new_db, spec) {
+        Ok(s) => s,
+        Err(e) => return Response::Error(e),
+    };
+    if let Err(e) = new_db.add(&domain, site) {
+        return Response::Error(sites_msg(e));
+    }
+    if let Err(e) = sites::save(&sites_path(vault), &u.secret, &new_db) {
+        return Response::Error(sites_msg(e));
+    }
+    u.db = new_db;
+    Response::Ok
+}
+
+fn edit(u: &mut Unlocked, vault: &Path, domain: &str, spec: SiteSpec) -> Response {
+    let domain = normalize_domain(domain);
+    let old = match u.db.get(&domain) {
+        Some(s) => s.clone(),
+        None => return Response::Error(format!("Site inconnu : {domain}")),
+    };
+    let mut new_db = u.db.clone();
+    let site = match build_site(&mut new_db, spec) {
+        Ok(s) => s,
+        Err(e) => return Response::Error(e),
+    };
+    // Seuls la version et le profil entrent dans la dérivation
+    let password_changed = old.version != site.version || old.profile != site.profile;
+    if let Err(e) = new_db.replace(&domain, site) {
+        return Response::Error(sites_msg(e));
+    }
+    if let Err(e) = sites::save(&sites_path(vault), &u.secret, &new_db) {
+        return Response::Error(sites_msg(e));
+    }
+    u.db = new_db;
+    Response::Saved { password_changed }
 }

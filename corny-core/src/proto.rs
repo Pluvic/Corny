@@ -28,6 +28,15 @@ impl Overrides {
     }
 }
 
+/// Données modifiables d'un site (le domaine, lui, est fixé à la création).
+#[derive(Serialize, Deserialize, Clone)]
+pub struct SiteSpec {
+    pub username: Option<String>,
+    pub folder: Option<String>,
+    pub version: u32,
+    pub profile: Profile,
+}
+
 
 #[derive(Serialize, Deserialize)]
 pub enum Request {
@@ -37,6 +46,8 @@ pub enum Request {
     Get { domain: String, memo: Zeroizing<String>, overrides: Overrides },
     List,
     Add { domain: String, username: Option<String>, overrides: Overrides },
+    Create { domain: String, spec: SiteSpec },
+    Edit { domain: String, spec: SiteSpec },
     Remove { domain: String },
 }
 
@@ -44,8 +55,9 @@ pub enum Request {
 pub struct SiteInfo {
     pub domain: String,
     pub username: Option<String>,
+    pub folder: Option<String>,
     pub version: u32,
-    pub length: usize,
+    pub profile: Profile,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -56,6 +68,7 @@ pub enum Response {
     Status { unlocked: bool, seconds_left: u64 },
     Password { password: Zeroizing<String>, username: Option<String>, registered: bool },
     Sites(Vec<SiteInfo>),
+    Saved { password_changed: bool },
 }
 
 pub fn default_socket() -> Result<PathBuf, String> {
