@@ -97,11 +97,74 @@ impl SiteDb {
         self.folders.push(name.to_string());
         Ok(Some(name.to_string()))
     }
+
+    fn find_folder(&self, name: &str) -> Option<usize> {
+        let lower = name.trim().to_lowercase();
+        self.folders.iter().position(|f| f.to_lowercase() == lower)
+    }
+
+    pub fn create_folder(&mut self, name: &str) -> Result<(), SitesError> {
+        let name = name.trim();
+        check_folder_name(name)?;
+        if self.find_folder(name).is_some() {
+            return Err(SitesError::AlreadyExists);
+        }
+        self.folders.push(name.to_string());
+        Ok(())
+    }
+
+    pub fn rename_folder(&mut self, old: &str, new: &str) -> Result<(), SitesError> {
+        let new = new.trim();
+        check_folder_name(new)?;
+        let i = self.find_folder(old).ok_or(SitesError::NotFound)?;
+        if let Some(j) = self.find_folder(new) {
+            if j != i {
+                return Err(SitesError::AlreadyExists); // un autre dossier porte déjà ce nom
+            }
+        }
+        let old_name = self.folders[i].clone();
+        self.folders[i] = new.to_string();
+        for s in self.sites.values_mut() {
+            if s.folder.as_deref() == Some(old_name.as_str()) {
+                s.folder = Some(new.to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// Supprime le dossier ; ses sites retournent dans Dump. Renvoie leur nombre.
+    pub fn delete_folder(&mut self, name: &str) -> Result<usize, SitesError> {
+        let i = self.find_folder(name).ok_or(SitesError::NotFound)?;
+        let old_name = self.folders.remove(i);
+        let mut moved = 0;
+        for s in self.sites.values_mut() {
+            if s.folder.as_deref() == Some(old_name.as_str()) {
+                s.folder = None;
+                moved += 1;
+            }
+        }
+        Ok(moved)
+    }
 }
 
 /// Domaine tel que saisi : espaces retirés, minuscules, point final retiré.
 pub fn normalize_domain(d: &str) -> String {
     d.trim().trim_end_matches('.').to_lowercase()
+}
+
+fn check_folder_name(name: &str) -> Result<(), SitesError> {
+    if name.is_empty()
+        || name.chars().count() > MAX_FOLDER_LEN
+        || name.chars().any(|c| c.is_control())
+    {
+        return Err(SitesError::Invalid(
+            "Nom de dossier invalide (1 à 64 caractères, sans caractères de contrôle).",
+        ));
+    }
+    if name.to_lowercase() == DUMP.to_lowercase() {
+        return Err(SitesError::Invalid("« Dump » est un dossier réservé."));
+    }
+    Ok(())
 }
 
 fn sites_key(secret: &Secret) -> Zeroizing<[u8; 32]> {
@@ -277,5 +340,32 @@ mod tests {
         s.version = 3;
         db.replace("a.com", s).unwrap();
         assert_eq!(db.get("a.com").unwrap().version, 3);
+    }
+
+    #[test]
+    fn folder_management() {
+        let mut db = SiteDb::default();
+        db.create_folder(" Perso ").unwrap();
+        assert!(matches!(db.create_folder("perso"), Err(SitesError::AlreadyExists)));
+        assert!(db.create_folder("dump").is_err());
+        assert!(db.create_folder("   ").is_err());
+
+        let f = db.resolve_folder(Some("Perso")).unwrap();
+        db.add("a.com", Site { folder: f, ..site() }).unwrap();
+
+        db.rename_folder("Perso", "Travail").unwrap();
+        assert_eq!(db.get("a.com").unwrap().folder.as_deref(), Some("Travail"));
+        db.rename_folder("Travail", "travail").unwrap(); // changement de casse seul
+        assert_eq!(db.folders(), ["travail"]);
+
+        db.create_folder("Autre").unwrap();
+        assert!(matches!(db.rename_folder("travail", "AUTRE"), Err(SitesError::AlreadyExists)));
+        assert!(matches!(db.rename_folder("inconnu", "X"), Err(SitesError::NotFound)));
+        assert!(db.rename_folder("travail", "Dump").is_err());
+
+        assert_eq!(db.delete_folder("TRAVAIL").unwrap(), 1);
+        assert_eq!(db.get("a.com").unwrap().folder, None);
+        assert!(matches!(db.delete_folder("travail"), Err(SitesError::NotFound)));
+        assert_eq!(db.folders(), ["Autre"]);
     }
 }

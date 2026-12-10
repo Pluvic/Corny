@@ -29,15 +29,11 @@
       <span id="timer"></span>
       <span class="spacer"></span>
       <button id="add-btn" type="button" class="primary">Ajouter un site</button>
+      <button id="newfolder-btn" type="button">Nouveau dossier</button>
       <button id="refresh-btn" type="button">Actualiser</button>
       <button id="lock-btn" type="button">Verrouiller</button>
     </div>
-    <table>
-      <thead>
-        <tr><th>Site</th><th>Identifiant</th><th>Dossier</th><th>Version</th><th>Long.</th><th></th></tr>
-      </thead>
-      <tbody id="sites"></tbody>
-    </table>
+    <div id="groups"></div>
     <p id="empty" class="msg" hidden>Aucun site enregistré.</p>
   </main>
 
@@ -52,9 +48,8 @@
       <label for="f-user">Identifiant (facultatif)</label>
       <input id="f-user" type="text" maxlength="256" autocomplete="off" spellcheck="false">
 
-      <label for="f-folder">Dossier (vide = Dump)</label>
-      <input id="f-folder" type="text" maxlength="64" list="folder-list" autocomplete="off">
-      <datalist id="folder-list"></datalist>
+      <label for="f-folder">Dossier</label>
+      <select id="f-folder"></select>
 
       <div class="grid2">
         <div>
@@ -85,6 +80,21 @@
         <span class="spacer"></span>
         <button type="button" id="cancel-btn">Annuler</button>
         <button type="submit" id="save-btn">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="folder-dlg">
+    <form id="folder-form">
+      <h2 id="fd-title"></h2>
+      <label for="fd-name">Nom du dossier</label>
+      <input id="fd-name" type="text" maxlength="64" autocomplete="off" required>
+      <p id="fd-msg" class="msg"></p>
+      <div class="row">
+        <button type="button" id="fd-delete" class="danger" hidden>Supprimer le dossier</button>
+        <span class="spacer"></span>
+        <button type="button" id="fd-cancel">Annuler</button>
+        <button type="submit" id="fd-save">Enregistrer</button>
       </div>
     </form>
   </dialog>

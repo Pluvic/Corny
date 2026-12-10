@@ -1,11 +1,16 @@
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
+const DUMP = "Dump";
 
 let unlocked = null; // null = démon injoignable
 let secondsLeft = 0;
 let sites = [];
-let editing = null;  // site en cours d'édition, ou null pour un ajout
+let folders = [];
+const collapsed = new Set(); // dossiers repliés (en mémoire seulement)
+let editing = null;          // site en cours d'édition, ou null pour un ajout
 let confirmingDelete = false;
+let folderEditing = null;    // nom du dossier géré, ou null pour une création
+let confirmingFolderDelete = false;
 
 function setBanner(text) {
   const b = $("banner");
@@ -33,43 +38,112 @@ function render() {
   }
 }
 
-// ---------- Liste ----------
+// ---------- Liste groupée par dossier ----------
 
-function renderSites() {
-  const body = $("sites");
-  body.replaceChildren();
-  for (const s of sites) {
+function button(label, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = label;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function siteTable(list) {
+  const table = document.createElement("table");
+  const head = document.createElement("thead");
+  const hr = document.createElement("tr");
+  for (const h of ["Site", "Identifiant", "Version", "Long.", ""]) {
+    const th = document.createElement("th");
+    th.textContent = h;
+    hr.appendChild(th);
+  }
+  head.appendChild(hr);
+  table.appendChild(head);
+
+  const body = document.createElement("tbody");
+  for (const s of list) {
     const tr = document.createElement("tr");
-    for (const v of [s.domain, s.username ?? "–", s.folder ?? "Dump", `v${s.version}`, String(s.profile.length)]) {
+    for (const v of [s.domain, s.username ?? "–", `v${s.version}`, String(s.profile.length)]) {
       const td = document.createElement("td");
       td.textContent = v; // jamais innerHTML
       tr.appendChild(td);
     }
     const act = document.createElement("td");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = "Modifier";
-    btn.addEventListener("click", () => openEditor(s));
-    act.appendChild(btn);
+    act.appendChild(button("Modifier", () => openEditor(s)));
     tr.appendChild(act);
     body.appendChild(tr);
   }
-  $("empty").hidden = sites.length > 0;
+  table.appendChild(body);
+  return table;
+}
 
-  // Suggestions de dossiers pour le formulaire
-  const list = $("folder-list");
-  list.replaceChildren();
-  for (const f of [...new Set(sites.map((s) => s.folder).filter(Boolean))].sort()) {
+function renderGroups() {
+  // Dump d'abord, puis les dossiers par ordre alphabétique (même vides)
+  const groups = new Map([[DUMP, []]]);
+  for (const f of [...folders].sort((a, b) => a.localeCompare(b))) groups.set(f, []);
+  for (const s of sites) {
+    const key = s.folder ?? DUMP;
+    if (!groups.has(key)) groups.set(key, []); // par prudence
+    groups.get(key).push(s);
+  }
+
+  const root = $("groups");
+  root.replaceChildren();
+  for (const [name, list] of groups) {
+    const det = document.createElement("details");
+    det.open = !collapsed.has(name);
+    det.addEventListener("toggle", () => {
+      if (det.open) collapsed.delete(name); else collapsed.add(name);
+    });
+
+    const sum = document.createElement("summary");
+    const title = document.createElement("b");
+    title.textContent = name;
+    const count = document.createElement("span");
+    count.className = "count";
+    count.textContent = `${list.length} site${list.length > 1 ? "s" : ""}`;
+    const spacer = document.createElement("span");
+    spacer.className = "spacer";
+    sum.append(title, count, spacer);
+    if (name !== DUMP) {
+      sum.appendChild(button("Renommer / supprimer", (ev) => {
+        ev.preventDefault();   // ne pas replier le bloc
+        ev.stopPropagation();
+        openFolderDialog(name);
+      }));
+    }
+    det.appendChild(sum);
+
+    if (list.length) {
+      det.appendChild(siteTable(list));
+    } else {
+      const p = document.createElement("p");
+      p.className = "msg";
+      p.textContent = "Dossier vide.";
+      det.appendChild(p);
+    }
+    root.appendChild(det);
+  }
+  $("empty").hidden = sites.length > 0;
+  fillFolderSelect();
+}
+
+function fillFolderSelect() {
+  const sel = $("f-folder");
+  sel.replaceChildren();
+  const opts = [["", DUMP], ...[...folders].sort((a, b) => a.localeCompare(b)).map((f) => [f, f])];
+  for (const [value, label] of opts) {
     const o = document.createElement("option");
-    o.value = f;
-    list.appendChild(o);
+    o.value = value;
+    o.textContent = label;
+    sel.appendChild(o);
   }
 }
 
 async function loadSites() {
   try {
-    sites = await invoke("list_sites");
-    renderSites();
+    [sites, folders] = await Promise.all([invoke("list_sites"), invoke("list_folders")]);
+    renderGroups();
   } catch (e) {
     setBanner(String(e));
   }
@@ -83,7 +157,7 @@ async function refreshStatus() {
     secondsLeft = s.seconds_left;
     setBanner("");
     if (unlocked && was !== true) await loadSites();
-    if (!unlocked) { sites = []; renderSites(); setNote(""); }
+    if (!unlocked) { sites = []; folders = []; renderGroups(); setNote(""); }
   } catch (e) {
     unlocked = null;
     setBanner(String(e));
@@ -91,18 +165,17 @@ async function refreshStatus() {
   render();
 }
 
-// ---------- Éditeur ----------
+// ---------- Éditeur de site ----------
 
 const normProfile = (p) => ({
   length: p.length, lower: p.lower, upper: p.upper, digits: p.digits, symbols: p.symbols,
 });
 
 function readSpec() {
-  const folder = $("f-folder").value.trim();
   const user = $("f-user").value.trim();
   return {
     username: user || null,
-    folder: folder || null,
+    folder: $("f-folder").value || null, // "" = Dump
     version: Number.parseInt($("f-version").value, 10),
     profile: normProfile({
       length: Number.parseInt($("f-length").value, 10),
@@ -142,6 +215,7 @@ function resetDelete() {
 function openEditor(site) {
   editing = site;
   resetDelete();
+  fillFolderSelect();
   $("dlg-title").textContent = site ? "Modifier le site" : "Ajouter un site";
   $("f-domain").value = site ? site.domain : "";
   $("f-domain").readOnly = !!site; // le domaine fait partie de la dérivation
@@ -220,6 +294,70 @@ $("delete-btn").addEventListener("click", async () => {
 });
 
 $("add-btn").addEventListener("click", () => openEditor(null));
+
+// ---------- Dossiers ----------
+
+function openFolderDialog(name) {
+  folderEditing = name;
+  confirmingFolderDelete = false;
+  $("fd-title").textContent = name ? "Gérer le dossier" : "Nouveau dossier";
+  $("fd-name").value = name ?? "";
+  $("fd-msg").textContent = "";
+  $("fd-delete").hidden = !name;
+  $("fd-delete").textContent = "Supprimer le dossier";
+  $("folder-dlg").showModal();
+}
+
+$("newfolder-btn").addEventListener("click", () => openFolderDialog(null));
+$("fd-cancel").addEventListener("click", () => $("folder-dlg").close());
+
+$("folder-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const msg = $("fd-msg");
+  const name = $("fd-name").value.trim();
+  if (!name) { msg.textContent = "Donne un nom au dossier."; return; }
+  const btn = $("fd-save");
+  btn.disabled = true;
+  try {
+    if (!folderEditing) {
+      await invoke("create_folder", { name });
+    } else if (name !== folderEditing) {
+      await invoke("rename_folder", { old: folderEditing, new: name });
+      if (collapsed.delete(folderEditing)) collapsed.add(name); // garde l'état replié
+    }
+    $("folder-dlg").close();
+    await loadSites();
+  } catch (e) {
+    msg.textContent = String(e);
+    await refreshStatus();
+  }
+  btn.disabled = false;
+});
+
+$("fd-delete").addEventListener("click", async () => {
+  const msg = $("fd-msg");
+  if (!confirmingFolderDelete) {
+    confirmingFolderDelete = true;
+    const n = sites.filter((s) => s.folder === folderEditing).length;
+    $("fd-delete").textContent = "Confirmer la suppression";
+    msg.textContent = n
+      ? `${n} site${n > 1 ? "s" : ""} retournera${n > 1 ? "ont" : ""} dans Dump. ` +
+        "Aucun site n'est supprimé et aucun mot de passe ne change."
+      : "Ce dossier est vide.";
+    return;
+  }
+  try {
+    const moved = await invoke("delete_folder", { name: folderEditing });
+    collapsed.delete(folderEditing);
+    setNote(moved ? `${moved} site${moved > 1 ? "s" : ""} déplacé${moved > 1 ? "s" : ""} dans Dump.` : "");
+    $("folder-dlg").close();
+    await loadSites();
+  } catch (e) {
+    msg.textContent = String(e);
+    confirmingFolderDelete = false;
+    $("fd-delete").textContent = "Supprimer le dossier";
+  }
+});
 
 // ---------- Déverrouillage, verrouillage, rafraîchissement ----------
 

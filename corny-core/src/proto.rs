@@ -49,6 +49,10 @@ pub enum Request {
     Create { domain: String, spec: SiteSpec },
     Edit { domain: String, spec: SiteSpec },
     Remove { domain: String },
+    ListFolders,
+    CreateFolder { name: String },
+    RenameFolder { old: String, new: String },
+    DeleteFolder { name: String },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,6 +73,9 @@ pub enum Response {
     Password { password: Zeroizing<String>, username: Option<String>, registered: bool },
     Sites(Vec<SiteInfo>),
     Saved { password_changed: bool },
+    Folders(Vec<String>),
+    /// Nombre de sites revenus dans Dump après la suppression d'un dossier.
+    Moved { sites: usize },
 }
 
 pub fn default_socket() -> Result<PathBuf, String> {

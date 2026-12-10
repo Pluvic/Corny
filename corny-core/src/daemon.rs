@@ -1,6 +1,6 @@
 use crate::messages::{sites_msg, vault_msg};
 use crate::proto::{Overrides, Request, Response, SiteInfo, SiteSpec, MAX_LINE};
-use crate::sites::{self, normalize_domain, Site, SiteDb};
+use crate::sites::{self, normalize_domain, Site, SiteDb, SitesError};
 use crate::vault::{self, Secret, VaultError};
 use crate::{derive, Profile};
 use std::{
@@ -186,6 +186,21 @@ fn dispatch(req: Request, sh: &Shared) -> Response {
             with_unlocked(sh, |u| add(u, &sh.cfg.vault, &domain, username, &overrides))
         }
         Request::Remove { domain } => with_unlocked(sh, |u| remove(u, &sh.cfg.vault, &domain)),
+
+        Request::ListFolders => {
+            with_unlocked(sh, |u| Response::Folders(u.db.folders().to_vec()))
+        }
+        Request::CreateFolder { name } => with_unlocked(sh, |u| {
+            mutate(u, &sh.cfg.vault, |db| db.create_folder(&name).map(|_| Response::Ok))
+        }),
+        Request::RenameFolder { old, new } => with_unlocked(sh, |u| {
+            mutate(u, &sh.cfg.vault, |db| db.rename_folder(&old, &new).map(|_| Response::Ok))
+        }),
+        Request::DeleteFolder { name } => with_unlocked(sh, |u| {
+            mutate(u, &sh.cfg.vault, |db| {
+                db.delete_folder(&name).map(|n| Response::Moved { sites: n })
+            })
+        }),
     }
 }
 
@@ -345,4 +360,28 @@ fn edit(u: &mut Unlocked, vault: &Path, domain: &str, spec: SiteSpec) -> Respons
     }
     u.db = new_db;
     Response::Saved { password_changed }
+}
+
+fn folder_msg(e: SitesError) -> String {
+    match e {
+        SitesError::AlreadyExists => "Ce dossier existe déjà.".into(),
+        SitesError::NotFound => "Dossier inconnu.".into(),
+        e => sites_msg(e),
+    }
+}
+
+fn mutate<F>(u: &mut Unlocked, vault: &Path, f: F) -> Response
+where
+    F: FnOnce(&mut SiteDb) -> Result<Response, SitesError>,
+{
+    let mut new_db = u.db.clone();
+    let resp = match f(&mut new_db) {
+        Ok(r) => r,
+        Err(e) => return Response::Error(folder_msg(e)),
+    };
+    if let Err(e) = sites::save(&sites_path(vault), &u.secret, &new_db) {
+        return Response::Error(sites_msg(e));
+    }
+    u.db = new_db;
+    resp
 }

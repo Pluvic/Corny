@@ -36,3 +36,14 @@ dialog label { font-size: 12px; opacity: .85; }
 .warn p { margin: 0 0 6px; }
 .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 td button { padding: 2px 10px; }
+
+#groups details { margin-bottom: 12px; border: 1px solid #8884; border-radius: 8px; }
+#groups summary { display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: pointer;
+                  list-style: none; user-select: none; }
+#groups summary::-webkit-details-marker { display: none; }
+#groups summary::before { content: "▸"; width: 1em; }
+#groups details[open] > summary::before { content: "▾"; }
+#groups summary .count { opacity: .6; font-size: 12px; }
+#groups summary button { padding: 2px 10px; }
+#groups table, #groups .msg { margin: 0 10px 10px; width: calc(100% - 20px); }
+select { padding: 8px; font: inherit; border-radius: 6px; border: 1px solid #888; }

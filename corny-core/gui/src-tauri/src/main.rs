@@ -50,9 +50,36 @@ async fn list_sites() -> Result<Vec<SiteInfo>, String> {
     }
 }
 
+#[tauri::command]
+async fn list_folders() -> Result<Vec<String>, String> {
+    match call(Request::ListFolders).await? {
+        Response::Folders(v) => Ok(v),
+        _ => Err("Réponse inattendue du démon.".into()),
+    }
+}
+
+#[tauri::command]
+async fn create_folder(name: String) -> Result<(), String> {
+    call(Request::CreateFolder { name }).await.map(|_| ())
+}
+
+#[tauri::command]
+async fn rename_folder(old: String, new: String) -> Result<(), String> {
+    call(Request::RenameFolder { old, new }).await.map(|_| ())
+}
+
+/// Renvoie le nombre de sites revenus dans Dump.
+#[tauri::command]
+async fn delete_folder(name: String) -> Result<usize, String> {
+    match call(Request::DeleteFolder { name }).await? {
+        Response::Moved { sites } => Ok(sites),
+        _ => Err("Réponse inattendue du démon.".into()),
+    }
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![status, unlock, lock, list_sites, create_site, edit_site, remove_site])
+        .invoke_handler(tauri::generate_handler![status, unlock, lock, list_sites, create_site, edit_site, remove_site, list_folders, create_folder, rename_folder, delete_folder])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Corny");
 }
