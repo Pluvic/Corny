@@ -392,4 +392,9 @@ setInterval(() => {
 }, 1000);
 setInterval(refreshStatus, 5000);
 
+
+window.addEventListener("focus", async () => {
+  await refreshStatus();
+  if (unlocked === false) $("pass").focus();
+});
 refreshStatus();

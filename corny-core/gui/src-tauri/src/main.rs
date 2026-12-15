@@ -4,6 +4,7 @@
 use corny_core::proto::{self, Request, Response, SiteInfo, SiteSpec};
 use serde::Serialize;
 use zeroize::Zeroizing;
+use tauri::Manager;
 
 #[derive(Serialize)]
 struct StatusDto {
@@ -79,7 +80,19 @@ async fn delete_folder(name: String) -> Result<usize, String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![status, unlock, lock, list_sites, create_site, edit_site, remove_site, list_folders, create_folder, rename_folder, delete_folder])
+        // Doit être le premier plugin enregistré. Un second lancement ramène
+        // la fenêtre existante au premier plan, puis se termine.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .invoke_handler(tauri::generate_handler![
+            status, unlock, lock, list_sites, create_site, edit_site, remove_site,
+            list_folders, create_folder, rename_folder, delete_folder
+        ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Corny");
 }

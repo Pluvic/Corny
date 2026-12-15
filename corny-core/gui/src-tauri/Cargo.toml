@@ -8,6 +8,7 @@ corny-core = { path = "../.." }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 zeroize = "1"
+tauri-plugin-single-instance = "2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

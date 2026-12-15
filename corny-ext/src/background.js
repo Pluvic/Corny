@@ -52,5 +52,15 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
     return { ok: true };
   }
 
+  if (msg.type === "status") {
+    const r = await callHost({ cmd: "status" });
+    return { ok: r.ok, code: r.code, unlocked: r.unlocked };
+  }
+
+  if (msg.type === "unlock_open") {
+    const r = await callHost({ cmd: "open_unlock" });
+    return { ok: r.ok, code: r.code, unlocked: r.unlocked };
+  }
+
   return { ok: false, code: "bad_request" };
 });

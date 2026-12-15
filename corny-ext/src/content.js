@@ -6,6 +6,7 @@
     insecure: "Corny ne fonctionne que sur les pages https.",
     empty: "Tape d'abord ton mémo dans le champ.",
     bad_request: "Identifiant invalide.",
+    launch: "Impossible d'ouvrir la fenêtre Corny (corny-gui installé à côté de corny-host ?).",
   };
 
   const attached = new Map();
@@ -211,6 +212,50 @@
       if (text) tipTimer = setTimeout(() => { tip.style.display = "none"; }, 5000);
     }
 
+    // ----- Attente du déverrouillage -----
+    let waitTimer = null;
+
+    function stopWaiting() {
+      clearInterval(waitTimer);
+      waitTimer = null;
+    }
+
+    function waitForUnlock() {
+      stopWaiting();
+      let tries = 0;
+      waitTimer = setInterval(async () => {
+        if (++tries > 80 || !input.isConnected) { stopWaiting(); return; } // ~2 min
+        let r;
+        try {
+          r = await browser.runtime.sendMessage({ type: "status" });
+        } catch {
+          stopWaiting();
+          return;
+        }
+        if (r && r.ok && r.unlocked) {
+          stopWaiting();
+          flash("🌽", "Déverrouillé : reclique sur 🌽.");
+        }
+      }, 1500);
+    }
+
+    async function openUnlock() {
+      let r;
+      try {
+        r = await browser.runtime.sendMessage({ type: "unlock_open" });
+      } catch {
+        r = { ok: false, code: "host" };
+      }
+      if (r && r.ok && r.unlocked) {
+        flash("🌽", "Déverrouillé : reclique sur 🌽.");
+      } else if (r && r.ok) {
+        flash("🔒", "Déverrouille Corny dans la fenêtre qui s'ouvre.");
+        waitForUnlock();
+      } else {
+        flash("⚠️", MESSAGES[r && r.code] || "Erreur Corny.");
+      }
+    }
+
     // Garde le focus dans le champ au moment du clic
     btn.addEventListener("mousedown", (e) => e.preventDefault());
 
@@ -219,6 +264,7 @@
       e.preventDefault();
       e.stopPropagation();
       if (popped) return;
+      stopWaiting();
 
       const memo = input.value;
       if (!memo) { flash("⚠️", MESSAGES.empty); return; }
@@ -237,6 +283,8 @@
         if (resp.registered === false) {
           showSaveCard(resp.domain, findUsername(input), memo, input);
         }
+      } else if (resp && resp.code === "locked") {
+        await openUnlock();
       } else {
         flash("⚠️", MESSAGES[resp && resp.code] || "Erreur Corny.");
       }

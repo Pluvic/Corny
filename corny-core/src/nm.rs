@@ -5,6 +5,13 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use zeroize::Zeroizing;
 
+/// Action qui ouvre la fenêtre de déverrouillage (fournie par le binaire hôte).
+pub type Launcher = fn() -> Result<(), String>;
+
+fn no_launcher() -> Result<(), String> {
+    Err("Ouverture de la fenêtre non disponible.".into())
+}
+
 /// Taille maximale d'un message venant du navigateur.
 pub const MAX_IN: usize = 64 * 1024;
 /// Limite imposée par Firefox/Chrome pour un message vers le navigateur.
@@ -43,6 +50,8 @@ enum ExtRequest {
     Status,
     Get { domain: String, memo: Zeroizing<String> },
     Add { domain: String, username: Option<String>, profile: Option<ExtProfile> },
+    #[serde(rename = "open_unlock")]
+    OpenUnlock,
 }
 
 #[derive(Deserialize)]
@@ -99,16 +108,21 @@ impl ExtResponse {
 
 /// Traduit un message du navigateur en requête au démon, et renvoie la réponse en JSON.
 pub fn handle(socket: &Path, raw: &[u8]) -> Zeroizing<Vec<u8>> {
+    handle_with(socket, raw, no_launcher)
+}
+
+/// Traduit un message du navigateur en requête au démon, et renvoie la réponse en JSON.
+pub fn handle_with(socket: &Path, raw: &[u8], launch: Launcher) -> Zeroizing<Vec<u8>> {
     let resp = match serde_json::from_slice::<ExtRequest>(raw) {
         Err(_) => ExtResponse::err("bad_request", "Requête invalide."),
-        Ok(req) => process(socket, req),
+        Ok(req) => process(socket, req, launch),
     };
     let bytes = serde_json::to_vec(&resp)
         .unwrap_or_else(|_| br#"{"ok":false,"code":"error"}"#.to_vec());
     Zeroizing::new(bytes)
 }
 
-fn process(socket: &Path, req: ExtRequest) -> ExtResponse {
+fn process(socket: &Path, req: ExtRequest, launch: Launcher) -> ExtResponse {
     let proto_req = match req {
         ExtRequest::Status => Request::Status,
         ExtRequest::Get { domain, memo } => {
@@ -133,6 +147,19 @@ fn process(socket: &Path, req: ExtRequest) -> ExtResponse {
                 },
             };
             Request::Add { domain, username, overrides }
+        }
+        ExtRequest::OpenUnlock => {
+            return match client::call(socket, &Request::Status) {
+                Err(e) => ExtResponse::err("daemon", &e),
+                Ok(Response::Status { unlocked: true, .. }) => {
+                    ExtResponse { ok: true, unlocked: Some(true), ..Default::default() }
+                }
+                Ok(Response::Status { .. }) => match launch() {
+                    Ok(()) => ExtResponse { ok: true, unlocked: Some(false), ..Default::default() },
+                    Err(e) => ExtResponse::err("launch", &e),
+                },
+                Ok(_) => ExtResponse::err("error", "Réponse inattendue du démon."),
+            };
         }
     };
     match client::call(socket, &proto_req) {
